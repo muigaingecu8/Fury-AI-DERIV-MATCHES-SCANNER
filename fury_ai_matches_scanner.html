@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07110f">
+<title>FURY AI MATCHES SCANNER</title>
+<style>
+:root{color-scheme:dark;--bg:#07110f;--panel:#101d19;--line:#203b31;--green:#00e69a;--muted:#91aaa0;--red:#ff6b78}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#123126 0,#07110f 52%);color:#effff7;font:15px system-ui,Arial,sans-serif}
+main{max-width:900px;margin:auto;padding:20px 14px 40px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-size:12px;letter-spacing:2px;color:var(--green);font-weight:800}.sub{color:var(--muted);font-size:12px;margin-top:4px}
+h1{font-size:25px;line-height:1.1;margin:8px 0 4px;letter-spacing:-.7px}.status{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:#68776f}.dot.live{background:var(--green);box-shadow:0 0 10px var(--green)}
+.panel{background:linear-gradient(145deg,#12241d,#0c1713);border:1px solid var(--line);border-radius:16px;padding:15px;margin-top:14px;box-shadow:0 12px 35px #0003}
+.controls{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}button{border:0;border-radius:11px;padding:12px 16px;font-weight:800;background:var(--green);color:#032117;font-size:14px}
+button.secondary{background:#20372e;color:#d9f8e9;border:1px solid #355447}button:disabled{opacity:.45}
+.note{color:var(--muted);font-size:12px;line-height:1.5;margin-top:12px}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.stat{background:#0a1511;border:1px solid var(--line);padding:11px;border-radius:12px}.stat small{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:1px}.stat strong{display:block;font-size:20px;margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.market{background:#0c1914;border:1px solid var(--line);border-radius:14px;padding:13px;min-width:0}.market-head{display:flex;justify-content:space-between;gap:6px;align-items:center}.market h3{font-size:14px;margin:0}.tag{font-size:10px;color:var(--muted)}.price{font-size:20px;font-weight:800;margin:12px 0 2px}.last{font-size:12px;color:var(--muted)}.digits{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:12px}.digit{background:#14271f;border-radius:7px;text-align:center;padding:6px 1px;font-size:12px}.digit b{display:block;font-size:13px}.digit em{font-style:normal;font-size:9px;color:var(--muted)}.digit.hot{outline:1px solid var(--green);background:#123c2c}.digit.cold{opacity:.55}
+.signal{display:flex;justify-content:space-between;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}.signal b{color:var(--green)}.empty{color:var(--muted);font-size:13px;padding:18px 4px;text-align:center}.foot{color:#769087;text-align:center;font-size:11px;margin:22px 0}
+@media(min-width:650px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.top h1{font-size:30px}}
+</style>
+</head>
+<body><main>
+<header class="top"><div><div class="brand">FURY AI</div><h1>MATCHES SCANNER</h1><div class="sub">Live digit statistics • Deriv synthetic indices</div></div><div class="status"><span id="lamp" class="dot"></span><span id="status">Not connected</span></div></header>
+<section class="panel">
+ <div class="summary">
+  <div class="stat"><small>Markets found</small><strong id="found">0 / 6</strong></div>
+  <div class="stat"><small>Live ticks</small><strong id="ticks">0</strong></div>
+  <div class="stat"><small>Scan window</small><strong>100</strong></div>
+ </div>
+ <div class="controls"><button id="connect">Connect to Deriv</button><button id="disconnect" class="secondary" disabled>Disconnect</button></div>
+ <div class="note">Public market-data connection only. No password, API token or trading permission is required. Tap Connect to discover the currently available symbols and stream ticks.</div>
+</section>
+<section class="panel">
+ <div class="market-head"><h3>Market scanner</h3><span class="tag">Digits 0–9</span></div>
+ <div id="markets" class="grid"><div class="empty">Connect to Deriv to load live markets.</div></div>
+</section>
+<div class="note">How to read this: frequency is the percentage of the last 100 observed ticks ending in each digit. “Top match” is the most frequent digit in that sample, not a guarantee of the next tick. Hot/cold labels describe the sample only; digits are not predictable with certainty.</div>
+<div class="foot">FURY AI MATCHES SCANNER • Analysis tool only • No trades are placed</div>
+</main>
+<script>
+(() => {
+ const endpoint='wss://api.derivws.com/trading/v1/options/ws/public';
+ const targets=[10,25,50,75,100,1];
+ const markets=new Map(); let ws=null, totalTicks=0, req=0;
+ const $=id=>document.getElementById(id);
+ function status(text,live=false){$('status').textContent=text;$('lamp').className='dot'+(live?' live':'');}
+ function send(obj){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(obj));}
+ function digitsFromQuote(quote,pipSize){
+   let s=String(quote);
+   if(Number.isInteger(pipSize)&&pipSize>=0&&pipSize<=10) s=Number(quote).toFixed(pipSize);
+   const m=s.match(/(\d)(?!.*\d)/); return m?Number(m[1]):null;
+ }
+ function norm(s){return String(s||'').toLowerCase().replace(/\s+/g,' ').trim();}
+ function getTarget(name){
+   const n=norm(name);
+   // Match the exact requested volatility family, avoiding 10 vs 100 collisions.
+   const m=n.match(/volatility\s*(1|10|25|50|75|100)(?!\d)/);
+   return m?Number(m[1]):null;
+ }
+ function makeMarket(target,symbol,display,pip){
+   return {target,symbol,display,pip,history:[],quote:'—',last:'—',subscribed:false};
+ }
+ function render(){
+   $('found').textContent=markets.size+' / 6'; $('ticks').textContent=totalTicks;
+   if(!markets.size){$('markets').innerHTML='<div class="empty">No matching markets found yet.</div>';return;}
+   $('markets').innerHTML=targets.map(t=>{
+     const m=markets.get(t);
+     if(!m)return `<article class="market"><div class="market-head"><h3>Volatility ${t}</h3><span class="tag">Not found</span></div><div class="empty">Not currently listed by Deriv</div></article>`;
+     const counts=Array(10).fill(0);m.history.forEach(d=>counts[d]++);
+     const max=Math.max(...counts); const min=m.history.length?Math.min(...counts):0;
+     const top=counts.indexOf(max), pct=m.history.length?(max/m.history.length*100):0;
+     const digits=counts.map((c,d)=>`<div class="digit ${m.history.length&&c===max?'hot':''} ${m.history.length&&c===min&&max!==min?'cold':''}"><b>${d}</b><em>${m.history.length?(c/m.history.length*100).toFixed(0)+'%':'—'}</em></div>`).join('');
+     return `<article class="market"><div class="market-head"><h3>Volatility ${t}</h3><span class="tag">${m.subscribed?'LIVE':'Connecting'}</span></div><div class="price">${m.quote}</div><div class="last">Last digit: <b>${m.last}</b> · ${m.history.length}/100 ticks</div><div class="digits">${digits}</div><div class="signal"><span>Top match</span><b>${m.history.length?top+' · '+pct.toFixed(1)+'%':'Collecting data'}</b></div><div class="signal"><span>Sample status</span><span>${m.history.length>=30?'Initial sample':'Building sample'}</span></div></article>`;
+   }).join('');
+ }
+ function connect(){
+   if(ws&&ws.readyState===WebSocket.OPEN)return;
+   $('connect').disabled=true; status('Connecting…');
+   try{ws=new WebSocket(endpoint);}catch(e){status('Connection failed');$('connect').disabled=false;return;}
+   ws.onopen=()=>{status('Discovering markets…',true);send({active_symbols:'brief',req_id:++req});$('disconnect').disabled=false;};
+   ws.onmessage=ev=>{
+     let data;try{data=JSON.parse(ev.data)}catch{return}
+     if(data.error){status('API: '+data.error.message);return}
+     if(data.msg_type==='active_symbols'){
+       const list=data.active_symbols||[];
+       const chosen=new Map();
+       list.forEach(s=>{
+         const t=getTarget(s.display_name||s.market_display_name||'');
+         if(!targets.includes(t))return;
+         // Prefer the regular (non-1s) market when both forms are listed.
+         const score=(/1 second|1s/i.test(s.display_name||'')?0:2);
+         const old=chosen.get(t);if(!old||score>old.score)chosen.set(t,{s,score});
+       });
+       chosen.forEach(({s},t)=>{
+         const m=makeMarket(t,s.symbol,s.display_name||('Volatility '+t),Number.isInteger(s.pip)?s.pip:(Number.isInteger(s.pip_size)?s.pip_size:null));
+         markets.set(t,m);
+         send({ticks_history:s.symbol,count:100,end:'latest',style:'ticks',req_id:++req});
+         send({ticks:s.symbol,subscribe:1,req_id:++req});
+       });
+       status('Streaming '+markets.size+' markets',true);render();
+     }
+     if(data.msg_type==='history'&&data.history){
+       const m=[...markets.values()].find(x=>x.symbol===data.echo_req?.ticks_history);
+       if(m){const prices=data.history.prices||[];m.history=prices.map(p=>digitsFromQuote(p,m.pip)).filter(d=>d!==null).slice(-100);render();}
+     }
+     if(data.msg_type==='tick'&&data.tick){
+       const m=[...markets.values()].find(x=>x.symbol===data.tick.symbol);
+       if(m){const d=digitsFromQuote(data.tick.quote,m.pip);m.quote=String(data.tick.quote);m.last=d===null?'—':d;m.subscribed=true;if(d!==null){m.history.push(d);if(m.history.length>100)m.history.shift();totalTicks++;}render();}
+     }
+   };
+   ws.onerror=()=>{status('Connection error');$('connect').disabled=false;};
+   ws.onclose=()=>{status('Disconnected');$('connect').disabled=false;$('disconnect').disabled=true;markets.forEach(m=>m.subscribed=false);render();};
+ }
+ function disconnect(){if(ws){ws.close();ws=null;}status('Disconnected');$('connect').disabled=false;$('disconnect').disabled=true;}
+ $('connect').addEventListener('click',connect);$('disconnect').addEventListener('click',disconnect);
+ window.addEventListener('online',()=>{if(!ws||ws.readyState===WebSocket.CLOSED)status('Online — tap Connect');});
+ render();
+})();
+</script>
+</body></html>
